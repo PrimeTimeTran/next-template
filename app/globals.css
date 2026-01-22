@@ -31,6 +31,24 @@
   --error-container: #f9dedc;
   --on-error-container: #410e0b;
 
+  /* Success */
+  --success: #386a20;
+  --on-success: #ffffff;
+  --success-container: #b8f397;
+  --on-success-container: #042100;
+
+  /* Warning */
+  --warning: #725c0c;
+  --on-warning: #ffffff;
+  --warning-container: #ffe088;
+  --on-warning-container: #241a00;
+
+  /* Info */
+  --info: #00639b;
+  --on-info: #ffffff;
+  --info-container: #d1e4ff;
+  --on-info-container: #001d36;
+
   /* Surfaces */
   --background: #fffbfe;
   --on-background: #1c1b1f;
@@ -76,6 +94,21 @@
   --error-container: #8c1d18;
   --on-error-container: #f9dedc;
 
+  --success: #9cd67d;
+  --on-success: #0c3900;
+  --success-container: #1f510a;
+  --on-success-container: #b8f397;
+
+  --warning: #dec472;
+  --on-warning: #3c2f00;
+  --warning-container: #574500;
+  --on-warning-container: #ffe088;
+
+  --info: #99cbff;
+  --on-info: #003355;
+  --info-container: #004a77;
+  --on-info-container: #d1e4ff;
+
   --background: #1c1b1f;
   --on-background: #e6e1e5;
 
@@ -113,6 +146,24 @@
   --color-error-container: var(--error-container);
   --color-on-error-container: var(--on-error-container);
 
+  /* Success */
+  --color-success: var(--success);
+  --color-on-success: var(--on-success);
+  --color-success-container: var(--success-container);
+  --color-on-success-container: var(--on-success-container);
+
+  /* Warning */
+  --color-warning: var(--warning);
+  --color-on-warning: var(--on-warning);
+  --color-warning-container: var(--warning-container);
+  --color-on-warning-container: var(--on-warning-container);
+
+  /* Info */
+  --color-info: var(--info);
+  --color-on-info: var(--on-info);
+  --color-info-container: var(--info-container);
+  --color-on-info-container: var(--on-info-container);
+
   /* Surfaces */
   --color-background: var(--background);
   --color-on-background: var(--on-background);
@@ -124,11 +175,13 @@
   /* Outline */
   --color-outline: var(--outline);
   --color-outline-variant: var(--outline-variant);
-}
 
-/* =========================================
-   Base
-   ========================================= */
+  /* Radius */
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+}
 
 body {
   background: var(--background);
