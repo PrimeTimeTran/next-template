@@ -2,7 +2,7 @@ export function ShadowsSection() {
   return (
     <section className='bg-surface-variant py-24 text-on-surface-variant'>
       <div className='container mx-auto px-6 space-y-8'>
-        <h2 className='text-2xl font-semibold border-b border-outline-variant pb-2'>
+        <h2 className='text-2xl font-semibold border-b border-on-secondary pb-2'>
           Shadows & Elevation
         </h2>
         <div className='grid grid-cols-2 md:grid-cols-4 gap-8'>

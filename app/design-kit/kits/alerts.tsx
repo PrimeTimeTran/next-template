@@ -2,7 +2,7 @@ export function AlertsSection() {
   return (
     <section className='bg-surface-variant py-24 text-on-surface-variant'>
       <div className='container mx-auto px-6 space-y-8'>
-        <h2 className='text-2xl font-semibold border-b border-outline-variant pb-2'>
+        <h2 className='text-2xl font-semibold border-b border-outline pb-2'>
           Alerts & Feedback
         </h2>
         <div className='grid grid-cols-1 md:grid-cols-2 gap-6'>

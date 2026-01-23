@@ -69,8 +69,8 @@ export default function DesignKitPage() {
               <div className='text-sm font-mono text-primary pt-2 h-6'>
                 <Typewriter
                   strings={[
-                    `Press ${altLabel} T to toggle mode`,
-                    `Press ${altLabel} C to cycle themes`,
+                    `Press ⌥ + T to toggle ☀️ /🌙 modes`,
+                    `Press ⌥ + C to cycle 🎨 themes`,
                   ]}
                   typeSpeed={70}
                   deleteSpeed={50}

@@ -36,7 +36,7 @@ export function TypographySection() {
       style={activeFont ? { fontFamily: `"${activeFont}", sans-serif` } : {}}
     >
       <div className='container mx-auto px-6 space-y-8'>
-        <div className='flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-outline-variant pb-2'>
+        <div className='flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-on-secondary pb-2'>
           <h2 className='text-2xl font-semibold'>Typography</h2>
           <div className='flex flex-col gap-1 items-end'>
             <div className='text-xs font-mono text-primary h-4'>
