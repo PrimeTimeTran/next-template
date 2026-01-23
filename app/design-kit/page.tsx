@@ -3,10 +3,11 @@
 import { useTheme } from 'next-themes'
 import { useState, useEffect } from 'react'
 
+import { Typewriter, ShadowParticles, CursorFlock } from '@/components/ui'
+
 import { generateTheme, applyTheme, PALETTES } from '@/utils/color'
 import { ThemeController } from './theme-controller'
 import { SectionNavigation } from './section-navigation'
-import { Typewriter } from '@/components/ui'
 
 import { ColorPaletteSection } from './kits/color-palette'
 import { BorderRadiusSection } from './kits/border-radius'
@@ -45,14 +46,16 @@ export default function DesignKitPage() {
   if (!mounted) return null
 
   return (
-    <div className='min-h-screen w-full'>
+    <div className='min-h-screen w-full relative'>
       <ThemeController
         currentSeed={currentSeed}
         onSeedChange={setCurrentSeed}
       />
       <SectionNavigation />
-      <section className='bg-surface-variant py-24 text-on-surface-variant'>
-        <div className='container mx-auto px-6'>
+      <section className='bg-surface-variant py-24 text-on-surface-variant relative overflow-hidden'>
+        <ShadowParticles seed={currentSeed} />
+        <CursorFlock seed={currentSeed} />
+        <div className='container mx-auto px-6 relative z-10'>
           <div className='flex items-start justify-between'>
             <div className='space-y-4'>
               <h1 className='font-display text-4xl md:text-5xl font-bold text-foreground'>

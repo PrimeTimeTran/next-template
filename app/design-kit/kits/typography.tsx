@@ -1,10 +1,75 @@
+import { useState } from 'react'
+import { Select, Typewriter } from '@/components/ui'
+
+const POPULAR_FONTS = [
+  'Roboto',
+  'Roboto Condensed',
+  'Montserrat',
+  'Raleway',
+  'Inter',
+  'Outfit',
+  'Bitter',
+  'Libre Franklin',
+]
+
 export function TypographySection() {
+  const [activeFont, setActiveFont] = useState('')
+
+  const loadFont = async (font: string) => {
+    if (!font) return
+
+    const formattedFont = font.split(' ').join('+')
+    const url = `https://fonts.googleapis.com/css2?family=${formattedFont}:ital,wght@0,100..900;1,100..900&display=swap`
+
+    const link = document.createElement('link')
+    link.href = url
+    link.rel = 'stylesheet'
+    document.head.appendChild(link)
+    setActiveFont(font)
+  }
+
   return (
-    <section className='bg-surface-variant py-24 text-on-surface-variant'>
+    <section
+      className='bg-surface-variant py-24 text-on-surface-variant'
+      style={activeFont ? { fontFamily: `"${activeFont}", sans-serif` } : {}}
+    >
       <div className='container mx-auto px-6 space-y-8'>
-        <h2 className='text-2xl font-semibold border-b border-outline-variant pb-2'>
-          Typography
-        </h2>
+        <div className='flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-outline-variant pb-2'>
+          <h2 className='text-2xl font-semibold'>Typography</h2>
+          <div className='flex flex-col gap-1 items-end'>
+            <div className='text-xs font-mono text-primary h-4'>
+              <Typewriter
+                strings={[`Pick a font`]}
+                typeSpeed={70}
+                deleteSpeed={50}
+                delayBetween={3000}
+              />
+            </div>
+            <div className='w-48'>
+              <Select
+                value={activeFont}
+                onChange={(e) => loadFont(e.target.value)}
+                className='h-10 bg-surface border-outline-variant'
+              >
+                <option
+                  value=''
+                  disabled
+                >
+                  Popular Fonts
+                </option>
+                {POPULAR_FONTS.map((font) => (
+                  <option
+                    key={font}
+                    value={font}
+                  >
+                    {font}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+        </div>
+
         <div className='grid grid-cols-1 lg:grid-cols-3 gap-12'>
           <div className='space-y-6'>
             <h3 className='text-sm font-medium uppercase tracking-wider mb-4'>
