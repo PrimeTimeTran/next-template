@@ -78,8 +78,8 @@ export default function DesignKitPage() {
                 />
               </div>{' '}
               <p className='text-muted-foreground text-lg max-w-2xl'>
-                Comprehensive guide to the design tokens, typography, colors,
-                and components used across the Healthcare Data Platform.
+                Comprehensive design system including tokens, colors,
+                typography, and components used across web development.
               </p>
             </div>
           </div>
