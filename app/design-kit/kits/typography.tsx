@@ -33,6 +33,7 @@ export function TypographySection() {
     <RippleSection
       className='bg-surface-variant py-24 text-on-surface-variant relative overflow-hidden'
       themes={['transparent', ...PALETTES.map((p) => p.color)]}
+      style={activeFont ? { fontFamily: `"${activeFont}", sans-serif` } : {}}
     >
       <div className='container mx-auto px-6 space-y-8'>
         <div className='flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-outline-variant pb-2'>
@@ -49,7 +50,11 @@ export function TypographySection() {
             <div className='w-48'>
               <Select
                 value={activeFont}
-                onChange={(e) => loadFont(e.target.value)}
+                onChange={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  loadFont(e.target.value)
+                }}
                 className='h-10 bg-surface border-outline-variant'
               >
                 <option

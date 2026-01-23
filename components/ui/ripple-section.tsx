@@ -27,8 +27,11 @@ export function RippleSection({
       target.tagName === 'BUTTON' ||
       target.tagName === 'A' ||
       target.tagName === 'INPUT' ||
+      target.tagName === 'SELECT' ||
+      target.tagName === 'OPTION' ||
       target.closest('button') ||
-      target.closest('a')
+      target.closest('a') ||
+      target.closest('select')
     ) {
       return
     }
