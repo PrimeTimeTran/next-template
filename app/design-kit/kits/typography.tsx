@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Select, Typewriter } from '@/components/ui'
+import { Select, Typewriter, RippleSection } from '@/components/ui'
+import { PALETTES } from '@/utils/color'
 
 const POPULAR_FONTS = [
   'Roboto',
@@ -29,9 +30,9 @@ export function TypographySection() {
   }
 
   return (
-    <section
-      className='bg-surface-variant py-24 text-on-surface-variant'
-      style={activeFont ? { fontFamily: `"${activeFont}", sans-serif` } : {}}
+    <RippleSection
+      className='bg-surface-variant py-24 text-on-surface-variant relative overflow-hidden'
+      themes={['transparent', ...PALETTES.map((p) => p.color)]}
     >
       <div className='container mx-auto px-6 space-y-8'>
         <div className='flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-outline-variant pb-2'>
@@ -162,6 +163,6 @@ export function TypographySection() {
           </div>
         </div>
       </div>
-    </section>
+    </RippleSection>
   )
 }

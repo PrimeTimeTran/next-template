@@ -1,8 +1,10 @@
 import { ColorCard } from './color-card'
+import { AnimatedGradientSection } from '@/components/ui'
+import { PALETTES } from '@/utils/color'
 
 export function ColorPaletteSection() {
   return (
-    <section className='bg-background py-24 text-on-background'>
+    <AnimatedGradientSection className='py-24 text-on-surface'>
       <div className='container mx-auto px-6 space-y-8'>
         <h2 className='text-2xl font-semibold border-b border-outline-variant pb-2'>
           Color Palette
@@ -272,6 +274,6 @@ export function ColorPaletteSection() {
           </div>
         </div>
       </div>
-    </section>
+    </AnimatedGradientSection>
   )
 }

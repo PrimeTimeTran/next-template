@@ -1,8 +1,8 @@
-import { Button } from '@/components/ui'
+import { Button, ParallaxSection } from '@/components/ui'
 
 export function ButtonsPillsSection() {
   return (
-    <section className='bg-background py-24'>
+    <ParallaxSection className='bg-background'>
       <div className='container mx-auto px-6 space-y-8'>
         <h2 className='text-2xl font-semibold border-b border-outline-variant pb-2'>
           Buttons & Pills
@@ -84,6 +84,6 @@ export function ButtonsPillsSection() {
           </div>
         </div>
       </div>
-    </section>
+    </ParallaxSection>
   )
 }

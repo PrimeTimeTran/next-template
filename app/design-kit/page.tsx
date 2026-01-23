@@ -52,9 +52,9 @@ export default function DesignKitPage() {
         onSeedChange={setCurrentSeed}
       />
       <SectionNavigation />
+      <CursorFlock seed={currentSeed} />
       <section className='bg-surface-variant py-24 text-on-surface-variant relative overflow-hidden'>
         <ShadowParticles seed={currentSeed} />
-        <CursorFlock seed={currentSeed} />
         <div className='container mx-auto px-6 relative z-10'>
           <div className='flex items-start justify-between'>
             <div className='space-y-4'>
@@ -87,7 +87,7 @@ export default function DesignKitPage() {
       </section>
 
       <div id='colors'>
-        <ColorPaletteSection />
+        <ColorPaletteSection key={`${currentSeed}-${resolvedTheme}`} />
       </div>
       <div id='typography'>
         <TypographySection />
