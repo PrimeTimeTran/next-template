@@ -9,15 +9,16 @@ import { generateTheme, applyTheme, PALETTES } from '@/utils/color'
 import { ThemeController } from './theme-controller'
 import { SectionNavigation } from './section-navigation'
 
+import { CardsSection } from './kits/cards'
+import { FormsSection } from './kits/forms'
+import { AlertsSection } from './kits/alerts'
+import { ShadowsSection } from './kits/shadows'
+import { FeedbackSection } from './kits/feedback'
+import { CarouselSection } from './kits/carousel'
+import { TypographySection } from './kits/typography'
 import { ColorPaletteSection } from './kits/color-palette'
 import { BorderRadiusSection } from './kits/border-radius'
-import { TypographySection } from './kits/typography'
 import { ButtonsPillsSection } from './kits/buttons-pills'
-import { ShadowsSection } from './kits/shadows'
-import { CardsSection } from './kits/cards'
-import { AlertsSection } from './kits/alerts'
-import { FormsSection } from './kits/forms'
-import { FeedbackSection } from './kits/feedback'
 
 export default function DesignKitPage() {
   const { resolvedTheme } = useTheme()
@@ -100,6 +101,9 @@ export default function DesignKitPage() {
       </div>
       <div id='cards'>
         <CardsSection />
+      </div>
+      <div id='carousel'>
+        <CarouselSection />
       </div>
       <div id='forms'>
         <FormsSection />
