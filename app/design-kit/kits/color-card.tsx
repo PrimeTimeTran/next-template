@@ -21,7 +21,7 @@ export function ColorCard({
       <div
         className={`h-24 ${bg} flex items-center justify-center relative z-0`}
       >
-        <span className={`${text} text-xs font-medium`}>{bg}</span>
+        <span className={`${text} text-xl font-extrabold`}>ss{bg}</span>
       </div>
       <div className='p-3 bg-surface relative z-0'>
         <p className='text-sm font-medium'>{name}</p>

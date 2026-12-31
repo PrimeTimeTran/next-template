@@ -3,690 +3,608 @@
 import { useEffect, useRef } from 'react'
 import { useTheme } from 'next-themes'
 
-interface Particle {
-  x: number
-  y: number
-  vx: number
-  vy: number
+import {
+  createFlockRenderer,
+  type Camera,
+  type Vec3,
+} from './cursor-flock-renderer'
+
+// World space is y-up and measured in CSS pixels: at the depth of the cursor,
+// one unit is one pixel. Birds nearer than that look bigger, farther ones smaller.
+
+const INITIAL_BIRDS = 40
+const MAX_BIRDS = 125
+const MIN_BIRDS = 25 // Boredom never shrinks the active flock below this
+
+const STEP_MS = 1000 / 60
+const FOV = (50 * Math.PI) / 180
+const CAMERA_PITCH = 0.32 // Looking slightly down on the flock
+const CAMERA_SWAY = { yaw: 0.3, pitch: 0.14 } // How far the cursor swings it
+
+const SEPARATION_DIST = 48
+const ALIGN_DIST = 100
+const LINK_DIST = 75
+const FADE_START = 1500 // View depth at which birds begin dissolving into haze
+const FADE_END = 3200
+
+interface Bird {
+  pos: Vec3
+  vel: Vec3
+  /** Smoothed "up"; leans into turns so birds bank. */
+  up: Vec3
+  state: 'active' | 'leaving' | 'meandering'
   size: number
-  baseColor: string
+  colorIndex: number
   opacity: number
   fadeSpeed: number
-  state: 'active' | 'leaving' | 'meandering'
   speedFactor: number
-  flapOffset: number
-  fleeTimer?: number
+  orbitRadius: number
+  orbitHeight: number
+  /** Personal direction used to scatter, meander or leave. */
+  heading: Vec3
+  fleeTimer: number
   isFlapping: boolean
   nextFlapToggleTime: number
+  flapPhase: number
+  flapAmount: number
+}
+
+const rand = (min: number, max: number) => min + Math.random() * (max - min)
+const clamp = (v: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, v))
+const smoothstep = (a: number, b: number, v: number) => {
+  const t = clamp((v - a) / (b - a), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const normalize = (v: Vec3): Vec3 => {
+  const len = Math.hypot(v[0], v[1], v[2]) || 1
+  return [v[0] / len, v[1] / len, v[2] / len]
+}
+/** origin + a * x + b * y + c * z */
+const offset = (
+  origin: Vec3,
+  a: Vec3,
+  x: number,
+  b: Vec3,
+  y: number,
+  c: Vec3,
+  z: number,
+): Vec3 => [
+  origin[0] + a[0] * x + b[0] * y + c[0] * z,
+  origin[1] + a[1] * x + b[1] * y + c[1] * z,
+  origin[2] + a[2] * x + b[2] * y + c[2] * z,
+]
+const randomDirection = (): Vec3 =>
+  normalize([rand(-1, 1), rand(-0.4, 0.4), rand(-1, 1)])
+
+const THEME_COLOR_VARS = [
+  '--primary',
+  '--secondary',
+  '--tertiary',
+  '--error',
+  '--success',
+  '--warning',
+  '--info',
+]
+
+function readThemeColors(isDark: boolean): Vec3[] {
+  const style = getComputedStyle(document.documentElement)
+  const colors = THEME_COLOR_VARS.flatMap((name): Vec3[] => {
+    const match = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(
+      style.getPropertyValue(name).trim(),
+    )
+    if (!match) return []
+    return [
+      [
+        parseInt(match[1], 16) / 255,
+        parseInt(match[2], 16) / 255,
+        parseInt(match[3], 16) / 255,
+      ],
+    ]
+  })
+  return colors.length ? colors : [isDark ? [1, 1, 1] : [0, 0, 0]]
+}
+
+/** Camera orbiting the world origin; yaw/pitch of 0 looks straight down -z. */
+function createCamera(
+  yaw: number,
+  pitch: number,
+  width: number,
+  height: number,
+): Camera {
+  const focal = height / 2 / Math.tan(FOV / 2)
+  const [sy, cy, sp, cp] = [
+    Math.sin(yaw),
+    Math.cos(yaw),
+    Math.sin(pitch),
+    Math.cos(pitch),
+  ]
+  const forward: Vec3 = [-sy * cp, -sp, -cy * cp]
+  return {
+    position: [-forward[0] * focal, -forward[1] * focal, -forward[2] * focal],
+    right: [cy, 0, -sy],
+    up: [-sy * sp, cp, -cy * sp],
+    forward,
+    focal,
+    width,
+    height,
+  }
 }
 
 export function CursorFlock({ seed }: { seed?: string | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const labelRef = useRef<HTMLDivElement>(null)
+  const themeColors = useRef<Vec3[]>([[0.5, 0.5, 0.5]])
   const { resolvedTheme } = useTheme()
-  const mouse = useRef({ x: -1000, y: -1000 })
-  const lastMouseTime = useRef(0)
-  const mouseVelocity = useRef({ x: 0, y: 0 })
-  const particles = useRef<Particle[]>([])
-  const isVisible = useRef(true)
 
-  const spawnState = useRef({ active: false, nextToggleTime: 0 })
-  const leaveState = useRef({ active: false, nextToggleTime: 0 })
-
-  // Helper to convert hex to rgb string "r, g, b"
-  const hexToRgb = (hex: string) => {
-    const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim())
-    return result
-      ? `${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}`
-      : '128, 128, 128' // Fallback
-  }
+  // Recolor in place. Waits a frame because the theme variables are written by
+  // parent effects, which run after this one.
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      themeColors.current = readThemeColors(resolvedTheme === 'dark')
+    })
+    return () => cancelAnimationFrame(id)
+  }, [resolvedTheme, seed])
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    const gl = canvas?.getContext('webgl2', { alpha: true, antialias: true })
+    if (!canvas || !gl) return
 
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
+    let renderer: ReturnType<typeof createFlockRenderer> | null =
+      createFlockRenderer(gl)
+    let birds: Bird[] = []
+    let frameId = 0
+    let lastFrame = performance.now()
+    let accumulator = 0
 
-    let animationFrameId: number
-    let themeColors: string[] = []
+    let isVisible = true
+    let lastMouseTime = 0 // 0 until the cursor moves for the first time
+    const mouse = { x: 0, y: 0 }
+    const mouseVelocity = { x: 0, y: 0 } // px per ms
 
-    const updateThemeColors = () => {
-      const style = getComputedStyle(document.documentElement)
-      const colors = [
-        style.getPropertyValue('--primary'),
-        style.getPropertyValue('--secondary'),
-        style.getPropertyValue('--tertiary'),
-        style.getPropertyValue('--error'),
-        style.getPropertyValue('--success'),
-        style.getPropertyValue('--warning'),
-        style.getPropertyValue('--info'),
-      ].filter(Boolean)
+    const spawning = { active: false, nextToggleTime: 0 }
+    const departing = { active: false, nextToggleTime: 0 }
 
-      if (colors.length === 0) {
-        const isDark = resolvedTheme === 'dark'
-        colors.push(isDark ? '#ffffff' : '#000000')
-      }
-      themeColors = colors
-    }
+    let yaw = 0
+    let pitch = CAMERA_PITCH
+    let cam = createCamera(yaw, pitch, window.innerWidth, window.innerHeight)
+    let target: Vec3 = [0, 0, 0] // The cursor's position in the world
 
     const resize = () => {
-      canvas.width = window.innerWidth
-      canvas.height = window.innerHeight
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      canvas.width = Math.round(window.innerWidth * dpr)
+      canvas.height = Math.round(window.innerHeight * dpr)
     }
+
+    const viewDepth = (p: Vec3) =>
+      dot(p, cam.forward) - dot(cam.position, cam.forward)
+
+    // --- Spawning ---
+
+    /** A point just outside the view, or far off in the haze. */
+    const entryPoint = (): Vec3 => {
+      const fromHaze = Math.random() < 0.35
+      const depth = fromHaze
+        ? rand(FADE_END * 0.8, FADE_END)
+        : cam.focal * rand(0.6, 1.8)
+      const halfW = ((cam.width / 2) * depth) / cam.focal
+      const halfH = ((cam.height / 2) * depth) / cam.focal
+      let x = rand(-halfW, halfW)
+      let y = rand(-halfH, halfH)
+      if (!fromHaze) {
+        const side = Math.random() < 0.5 ? -1 : 1
+        if (Math.random() < 0.7) x = side * (halfW + 40)
+        else y = side * (halfH + 40)
+      }
+      return offset(cam.position, cam.right, x, cam.up, y, cam.forward, depth)
+    }
+
+    const createBird = (
+      state: Bird['state'],
+      pos: Vec3 = entryPoint(),
+      heading?: Vec3,
+    ): Bird => {
+      // Cross the scene through a random point around its center
+      const dir =
+        heading ??
+        normalize([
+          rand(-300, 300) - pos[0],
+          (rand(-150, 150) - pos[1]) * 0.6,
+          rand(-400, 200) - pos[2],
+        ])
+      return {
+        pos,
+        vel: [dir[0] * 3, dir[1] * 3, dir[2] * 3],
+        up: [0, 1, 0],
+        state,
+        size: rand(13, 21),
+        colorIndex: Math.floor(Math.random() * THEME_COLOR_VARS.length),
+        opacity: 0,
+        fadeSpeed: rand(0.02, 0.03),
+        speedFactor: rand(0.8, 1.25),
+        orbitRadius: rand(60, 230),
+        orbitHeight: rand(-80, 80),
+        heading: dir,
+        fleeTimer: 0,
+        isFlapping: Math.random() < 0.5,
+        nextFlapToggleTime: 0,
+        flapPhase: rand(0, Math.PI * 2),
+        flapAmount: 0,
+      }
+    }
+
+    const startFlock = () => {
+      birds = Array.from({ length: INITIAL_BIRDS }, () => createBird('active'))
+    }
+
+    const spawnBirds = () => {
+      if (birds.length >= MAX_BIRDS || Math.random() > 0.04) return
+      if (Math.random() > 0.3) {
+        birds.push(createBird('active'))
+        return
+      }
+      // Passers-by that ignore the cursor, usually as a small group
+      const leader = createBird('meandering')
+      birds.push(leader)
+      const followers = Math.random() < 0.8 ? Math.floor(rand(1, 5)) : 0
+      for (let i = 0; i < followers; i++) {
+        const pos: Vec3 = [
+          leader.pos[0] + rand(-60, 60),
+          leader.pos[1] + rand(-25, 25),
+          leader.pos[2] + rand(-60, 60),
+        ]
+        birds.push(createBird('meandering', pos, leader.heading))
+      }
+    }
+
+    // --- Simulation (fixed 60 Hz steps) ---
+
+    const stepBird = (b: Bird, now: number) => {
+      const toTarget: Vec3 = [
+        target[0] - b.pos[0],
+        target[1] - b.pos[1],
+        target[2] - b.pos[2],
+      ]
+      const distance = Math.hypot(...toTarget) || 1
+
+      let desired: Vec3
+      let speed: number
+      let agility: number // Max steering force
+
+      if (!isVisible) {
+        // Dismissed: burst away from the cursor in every direction
+        desired = normalize([
+          b.heading[0] - toTarget[0] / distance,
+          b.heading[1] - toTarget[1] / distance,
+          b.heading[2] - toTarget[2] / distance,
+        ])
+        speed = 8
+        agility = 0.5
+      } else if (b.state === 'active') {
+        // A fast cursor heading for the bird scares it
+        const mouseSpeed = Math.hypot(mouseVelocity.x, mouseVelocity.y)
+        const approach =
+          -mouseVelocity.x * dot(toTarget, cam.right) +
+          mouseVelocity.y * dot(toTarget, cam.up)
+        if (mouseSpeed > 0.8 && approach > 0 && distance < 280) {
+          if (b.fleeTimer <= 0) b.heading = randomDirection()
+          // Random, so birds rejoin the flock at staggered times
+          b.fleeTimer = rand(30, 90)
+        }
+
+        if (b.fleeTimer > 0) {
+          b.fleeTimer--
+          desired = normalize([
+            b.heading[0] * 0.9 - toTarget[0] / distance,
+            b.heading[1] * 0.9 - toTarget[1] / distance,
+            b.heading[2] * 0.9 - toTarget[2] / distance,
+          ])
+          speed = 5.5
+          agility = 0.35
+        } else {
+          // Circle the cursor in the horizontal plane, passing in front of it
+          // and behind it. `pull` > 0 means too far out, < 0 too close.
+          const flat = Math.hypot(toTarget[0], toTarget[2]) || 1
+          const pull = clamp((flat - b.orbitRadius) / b.orbitRadius, -1, 1)
+          const inX = toTarget[0] / flat
+          const inZ = toTarget[2] / flat
+          const along = 1 - Math.abs(pull) * 0.85
+          const bob = Math.sin(now * 0.0006 + b.orbitRadius) * 40
+          desired = normalize([
+            inX * pull - inZ * along,
+            clamp((toTarget[1] + b.orbitHeight + bob) / 200, -0.7, 0.7),
+            inZ * pull + inX * along,
+          ])
+          const hurry = smoothstep(350, 1200, distance)
+          speed = (3 + hurry * 7) * b.speedFactor
+          agility = 0.17 + hurry * 0.25
+        }
+      } else if (b.state === 'meandering') {
+        if (distance < 160) b.state = 'active'
+        desired = b.heading
+        speed = 3.2 * b.speedFactor
+        agility = 0.05
+      } else {
+        desired = b.heading
+        speed = 5 * b.speedFactor
+        agility = 0.08
+      }
+
+      // Steer toward the desired velocity
+      const steer: Vec3 = [
+        desired[0] * speed - b.vel[0],
+        desired[1] * speed - b.vel[1],
+        desired[2] * speed - b.vel[2],
+      ]
+      const steerLen = Math.hypot(...steer)
+      const limit = steerLen > agility ? agility / steerLen : 1
+      const accel: Vec3 = [
+        steer[0] * limit + rand(-0.03, 0.03),
+        steer[1] * limit + rand(-0.03, 0.03),
+        steer[2] * limit + rand(-0.03, 0.03),
+      ]
+
+      // Neighbours: keep apart, and match their direction
+      const heading: Vec3 = [0, 0, 0]
+      let neighbours = 0
+      for (const other of birds) {
+        if (other === b) continue
+        const dx = b.pos[0] - other.pos[0]
+        const dy = b.pos[1] - other.pos[1]
+        const dz = b.pos[2] - other.pos[2]
+        const d = Math.hypot(dx, dy, dz)
+        if (d >= ALIGN_DIST || d === 0) continue
+        heading[0] += other.vel[0]
+        heading[1] += other.vel[1]
+        heading[2] += other.vel[2]
+        neighbours++
+        if (d < SEPARATION_DIST) {
+          const push = ((1 - d / SEPARATION_DIST) * 0.22) / d
+          accel[0] += dx * push
+          accel[1] += dy * push
+          accel[2] += dz * push
+        }
+      }
+      if (neighbours > 0 && b.state === 'active' && b.fleeTimer <= 0) {
+        for (let i = 0; i < 3; i++) {
+          accel[i] += (heading[i] / neighbours - b.vel[i]) * 0.02
+        }
+      }
+
+      for (let i = 0; i < 3; i++) b.vel[i] += accel[i]
+      // Birds climb and dive, but never point straight up or down
+      const maxClimb = Math.hypot(b.vel[0], b.vel[2]) * 0.9 + 0.1
+      b.vel[1] = clamp(b.vel[1], -maxClimb, maxClimb)
+      for (let i = 0; i < 3; i++) b.pos[i] += b.vel[i]
+
+      // Bank: lift points along gravity's opposite plus the turning force
+      const lift = normalize([accel[0] * 7, 1, accel[2] * 7])
+      for (let i = 0; i < 3; i++) b.up[i] += (lift[i] - b.up[i]) * 0.07
+
+      // Alternate flapping and gliding; always flap when fleeing or climbing
+      if (now > b.nextFlapToggleTime) {
+        b.isFlapping = !b.isFlapping
+        b.nextFlapToggleTime = now + rand(500, 1500)
+      }
+      const mustFlap = b.fleeTimer > 0 || !isVisible || b.vel[1] > 1.2
+      const flapping = b.isFlapping || mustFlap
+      b.flapAmount += ((flapping ? 1 : 0) - b.flapAmount) * 0.08
+      b.flapPhase += (mustFlap ? 0.42 : 0.28) * (17 / b.size) ** 0.5
+
+      b.opacity = isVisible
+        ? Math.min(0.95, b.opacity + 0.02)
+        : b.opacity - b.fadeSpeed
+    }
+
+    const isGone = (b: Bird) => {
+      if (!isVisible) return b.opacity <= 0
+      if (b.state === 'active') return false // Will steer back to the cursor
+      const depth = viewDepth(b.pos)
+      if (depth < 40) return true
+      const receding = dot(b.vel, cam.forward) > 0
+      if (depth > FADE_END) return receding
+      const x = dot(b.pos, cam.right) - dot(cam.position, cam.right)
+      const y = dot(b.pos, cam.up) - dot(cam.position, cam.up)
+      const scale = cam.focal / depth
+      return (
+        Math.abs(x) * scale > cam.width / 2 + 150 ||
+        Math.abs(y) * scale > cam.height / 2 + 150
+      )
+    }
+
+    const step = (now: number) => {
+      const sinceMove = now - lastMouseTime
+      if (sinceMove > 50) {
+        mouseVelocity.x *= 0.9
+        mouseVelocity.y *= 0.9
+      }
+
+      // Swing the camera gently with the cursor, for parallax
+      const nx = (mouse.x / window.innerWidth) * 2 - 1
+      const ny = (mouse.y / window.innerHeight) * 2 - 1
+      yaw += (nx * CAMERA_SWAY.yaw - yaw) * 0.03
+      pitch += (CAMERA_PITCH - ny * CAMERA_SWAY.pitch - pitch) * 0.03
+      cam = createCamera(yaw, pitch, window.innerWidth, window.innerHeight)
+      target = offset(
+        [0, 0, 0],
+        cam.right,
+        mouse.x - cam.width / 2,
+        cam.up,
+        cam.height / 2 - mouse.y,
+        cam.forward,
+        0,
+      )
+
+      if (isVisible) {
+        // Arrivals and departures both come in waves with pauses between
+        if (now > spawning.nextToggleTime) {
+          spawning.active = !spawning.active
+          spawning.nextToggleTime =
+            now + (spawning.active ? rand(2000, 4000) : rand(2000, 6000))
+        }
+        if (now > departing.nextToggleTime) {
+          departing.active = !departing.active
+          departing.nextToggleTime =
+            now + (departing.active ? rand(1000, 3000) : rand(0, 7000))
+        }
+        if (spawning.active) spawnBirds()
+        let activeCount = birds.filter((b) => b.state === 'active').length
+        if (departing.active) {
+          // A moving cursor holds the flock together; a still one bores it
+          const chance =
+            sinceMove < 1000 ? 0.0003 : sinceMove > 2000 ? 0.003 : 0.001
+          for (const b of birds) {
+            if (activeCount <= MIN_BIRDS) break
+            if (b.state !== 'active' || Math.random() >= chance) continue
+            b.state = 'leaving'
+            activeCount--
+            // Mostly off into the distance
+            const away = randomDirection()
+            b.heading = normalize([
+              away[0] + cam.forward[0],
+              away[1] * 0.5 + 0.15,
+              away[2] + cam.forward[2],
+            ])
+          }
+        }
+      }
+
+      for (const b of birds) stepBird(b, now)
+      birds = birds.filter((b) => !isGone(b))
+    }
+
+    // --- Drawing ---
+
+    const draw = (behind: number) => {
+      if (!renderer) return
+      const colors = themeColors.current
+      const visible = birds
+        .map((bird) => {
+          // Step back from the latest state to match this frame's exact time
+          const pos: Vec3 = [
+            bird.pos[0] - bird.vel[0] * behind,
+            bird.pos[1] - bird.vel[1] * behind,
+            bird.pos[2] - bird.vel[2] * behind,
+          ]
+          const depth = viewDepth(pos)
+          const alpha =
+            Math.max(bird.opacity, 0) *
+            (1 - smoothstep(FADE_START, FADE_END, depth)) *
+            smoothstep(80, 300, depth) // Don't fill the screen up close
+          const color = colors[bird.colorIndex % colors.length]
+          return { bird, pos, depth, alpha, color }
+        })
+        .filter((v) => v.alpha > 0.01)
+        .sort((a, b) => b.depth - a.depth)
+
+      const birdData: number[] = []
+      const lineData: number[] = []
+      visible.forEach(({ bird, pos, alpha, color }, i) => {
+        const inner = 0.14 + Math.sin(bird.flapPhase) * 0.75 * bird.flapAmount
+        // The wingtip trails behind the shoulder
+        const outer =
+          0.02 + Math.sin(bird.flapPhase - 0.9) * 0.95 * bird.flapAmount
+        birdData.push(...pos, bird.size, ...bird.vel, alpha)
+        birdData.push(...bird.up, ...color, inner, outer)
+
+        if (!isVisible || bird.state !== 'active') return
+        for (let j = i + 1; j < visible.length; j++) {
+          const other = visible[j]
+          if (other.bird.state !== 'active') continue
+          const d = Math.hypot(
+            pos[0] - other.pos[0],
+            pos[1] - other.pos[1],
+            pos[2] - other.pos[2],
+          )
+          if (d >= LINK_DIST) continue
+          const strength = 0.5 * (1 - d / LINK_DIST)
+          lineData.push(...pos, ...color, alpha * strength)
+          lineData.push(...other.pos, ...other.color, other.alpha * strength)
+        }
+      })
+      renderer.render(cam, birdData, lineData)
+
+      if (labelRef.current) {
+        const count = birds.filter((b) => b.state === 'active').length
+        const text = isVisible && count > 0 ? `Flock of ${count} birds` : ''
+        if (labelRef.current.textContent !== text) {
+          labelRef.current.textContent = text
+        }
+      }
+    }
+
+    const animate = (time: number) => {
+      // Cap the catch-up after the tab was in the background
+      accumulator += clamp(time - lastFrame, 0, 100)
+      lastFrame = time
+      while (accumulator >= STEP_MS) {
+        accumulator -= STEP_MS
+        step(performance.now())
+      }
+      draw(1 - accumulator / STEP_MS)
+      frameId = requestAnimationFrame(animate)
+    }
+
+    // --- Events ---
 
     const handleMouseMove = (e: MouseEvent) => {
-      const now = Date.now()
-      const dt = now - lastMouseTime.current
-      const dx = e.clientX - mouse.current.x
-      const dy = e.clientY - mouse.current.y
-
-      if (dt > 0 && lastMouseTime.current > 0) {
-        mouseVelocity.current = { x: dx / dt, y: dy / dt }
+      const now = performance.now()
+      const dt = now - lastMouseTime
+      if (lastMouseTime === 0) {
+        // First sign of the cursor: the flock appears
+        if (isVisible) startFlock()
+      } else if (dt > 0) {
+        mouseVelocity.x = (e.clientX - mouse.x) / dt
+        mouseVelocity.y = (e.clientY - mouse.y) / dt
       }
-
-      mouse.current = { x: e.clientX, y: e.clientY }
-      // Trigger initial appearance if we haven't yet
-      if (lastMouseTime.current === 0) {
-        lastMouseTime.current = now
-        // Only start showing if not explicitly hidden by click
-        if (isVisible.current) {
-          // Reset opacities to ensure they can fade in
-          particles.current.forEach((p) => {
-            if (p.opacity <= 0) p.opacity = 0.01
-          })
-        }
-      } else {
-        lastMouseTime.current = now
-      }
-    }
-
-    const createParticle = (
-      startAtEdge = true,
-      overrideState?: Particle['state'],
-      overrides?: Partial<Particle>,
-    ): Particle => {
-      const randomColorHex =
-        themeColors[Math.floor(Math.random() * themeColors.length)] || '#888888'
-      const baseColor = hexToRgb(randomColorHex)
-
-      let startX = 0,
-        startY = 0
-      let vx = (Math.random() - 0.5) * 2
-      let vy = (Math.random() - 0.5) * 2
-
-      if (overrides?.x !== undefined && overrides?.y !== undefined) {
-        startX = overrides.x
-        startY = overrides.y
-      } else if (startAtEdge) {
-        const edge = Math.floor(Math.random() * 4)
-        switch (edge) {
-          case 0:
-            startX = Math.random() * canvas.width
-            startY = -10
-            vy = Math.random() * 2 + 3 // Move down, faster (3-5)
-            vx = (Math.random() - 0.5) * 2
-            break
-          case 1:
-            startX = canvas.width + 10
-            startY = Math.random() * canvas.height
-            vx = -(Math.random() * 2 + 3) // Move left, faster (3-5)
-            vy = (Math.random() - 0.5) * 2
-            break
-          case 2:
-            startX = Math.random() * canvas.width
-            startY = canvas.height + 10
-            vy = -(Math.random() * 2 + 3) // Move up, faster (3-5)
-            vx = (Math.random() - 0.5) * 2
-            break
-          case 3:
-            startX = -10
-            startY = Math.random() * canvas.height
-            vx = Math.random() * 2 + 3 // Move right, faster (3-5)
-            vy = (Math.random() - 0.5) * 2
-            break
-        }
-      } else {
-        startX = Math.random() * canvas.width
-        startY = Math.random() * canvas.height
-      }
-
-      // For standard 'active' particles, we want random initial velocity,
-      // but for 'meandering', we want them to keep the directional velocity set above.
-      if (!overrideState || overrideState === 'active') {
-        // Reset to random for normal flocking behavior so they don't just fly straight
-        vx = (Math.random() - 0.5) * 2
-        vy = (Math.random() - 0.5) * 2
-      }
-
-      if (overrides?.vx !== undefined) vx = overrides.vx
-      if (overrides?.vy !== undefined) vy = overrides.vy
-
-      return {
-        x: startX,
-        y: startY,
-        vx: vx,
-        vy: vy,
-        size: Math.random() * 3 + 2, // Increased size (was 1-3, now 3-6)
-        baseColor: baseColor,
-        opacity: 0,
-        fadeSpeed: Math.random() * 0.01 + 0.02,
-        state: overrideState || 'active',
-        speedFactor: Math.random() * 0.3 + 0.3, // Reduced base speed factor
-        flapOffset: Math.random() * Math.PI * 2,
-        isFlapping: Math.random() < 0.5,
-        nextFlapToggleTime: Date.now() + Math.random() * 1000,
-      }
-    }
-
-    const resetParticlesToEdges = () => {
-      // Clear existing and respawn a fresh batch
-      const newParticles: Particle[] = []
-      const count = 40
-      for (let i = 0; i < count; i++) {
-        newParticles.push(createParticle(true))
-      }
-      particles.current = newParticles
+      mouse.x = e.clientX
+      mouse.y = e.clientY
+      lastMouseTime = now
     }
 
     const handleClick = () => {
-      if (isVisible.current) {
-        // currently visible, start hiding
-        isVisible.current = false
-      } else {
-        // currently hidden, start over
-        isVisible.current = true
-        resetParticlesToEdges()
-      }
+      isVisible = !isVisible
+      if (isVisible) startFlock()
+      else for (const b of birds) b.heading = randomDirection()
     }
 
-    const initParticles = () => {
-      updateThemeColors()
-      resetParticlesToEdges()
+    const handleContextLost = (e: Event) => {
+      e.preventDefault() // Allows the browser to restore it
+      renderer = null
     }
-
-    const animate = () => {
-      if (!ctx || !canvas) return
-
-      ctx.clearRect(0, 0, canvas.width, canvas.height)
-
-      // Only consider idle if mouse hasn't moved yet (initial state)
-      const isIdle = lastMouseTime.current === 0
-
-      // Boids Parameters
-      const separationDist = 25
-      const mouseAttractionForce = 0.02 // Reduced from 0.04
-      const now = Date.now()
-
-      // Decay mouse velocity if idle
-      if (now - lastMouseTime.current > 50) {
-        mouseVelocity.current.x *= 0.9
-        mouseVelocity.current.y *= 0.9
-      }
-
-      // --- Spawning Logic ---
-      if (now > spawnState.current.nextToggleTime) {
-        spawnState.current.active = !spawnState.current.active
-        // If becoming active, stay active for 2-4s. If inactive, stay inactive for 4-8s (pauses)
-        const duration = spawnState.current.active
-          ? Math.random() * 2000 + 2000
-          : Math.random() * 4000 + 2000
-        spawnState.current.nextToggleTime = now + duration
-      }
-
-      // Dynamic Spawning
-      if (isVisible.current && !isIdle && particles.current.length < 125) {
-        if (spawnState.current.active) {
-          // If active, moderate chance to spawn
-          if (Math.random() < 0.04) {
-            // 30% chance to be a "meanderer" (ignore cursor), 70% chance to join flock
-            const isMeanderer = Math.random() < 0.3
-
-            if (isMeanderer) {
-              // 80% chance to be a group (2-5 birds), otherwise single
-              const isGroup = Math.random() < 0.8
-              const count = isGroup ? Math.floor(Math.random() * 4) + 2 : 1
-
-              // Create leader to determine path
-              const leader = createParticle(true, 'meandering')
-              particles.current.push(leader)
-
-              // Create followers
-              // Loop starting from 1 because leader counts as 1
-              for (let i = 1; i < count; i++) {
-                // Offset slightly from leader
-                const offsetX = (Math.random() - 0.5) * 40
-                const offsetY = (Math.random() - 0.5) * 40
-
-                particles.current.push(
-                  createParticle(false, 'meandering', {
-                    x: leader.x + offsetX,
-                    y: leader.y + offsetY,
-                    vx: leader.vx, // Same velocity
-                    vy: leader.vy, // Same velocity
-                  }),
-                )
-              }
-            } else {
-              particles.current.push(createParticle(true, 'active'))
-            }
-          }
-        }
-      }
-
-      // --- Leaving Logic ---
-      if (now > leaveState.current.nextToggleTime) {
-        leaveState.current.active = !leaveState.current.active
-        // If becoming active, stay active for 1-3s. If inactive, stay inactive for 8-15s (longer pauses)
-        const duration = leaveState.current.active
-          ? Math.random() * 2000 + 1000
-          : Math.random() * 7000
-        leaveState.current.nextToggleTime = now + duration
-      }
-
-      // Iterate backwards to allow removal
-      for (let i = particles.current.length - 1; i >= 0; i--) {
-        const p = particles.current[i]
-
-        // Randomly decide to leave if active
-        if (
-          p.state === 'active' &&
-          isVisible.current &&
-          !isIdle &&
-          particles.current.length > 20
-        ) {
-          if (leaveState.current.active) {
-            // Dynamic probability based on cursor activity
-            const timeSinceMove = now - lastMouseTime.current
-            let leaveChance = 0.005
-
-            // If user is moving mouse (active < 1s), decrease chance significantly
-            if (timeSinceMove < 1000) {
-              leaveChance = 0.0005
-            }
-            // If idling (> 2s), increase chance
-            else if (timeSinceMove > 2000) {
-              leaveChance = 0.02
-            }
-
-            if (Math.random() < leaveChance) {
-              p.state = 'leaving'
-            }
-          }
-        }
-
-        // 1. Separation
-        let sepX = 0
-        let sepY = 0
-        let count = 0
-
-        particles.current.forEach((other) => {
-          if (p === other) return
-          const dx = p.x - other.x
-          const dy = p.y - other.y
-          const distance = Math.sqrt(dx * dx + dy * dy)
-
-          if (distance < separationDist && distance > 0) {
-            const force = (separationDist - distance) / separationDist
-            sepX += (dx / distance) * force
-            sepY += (dy / distance) * force
-            count++
-          }
-        })
-
-        if (count > 0) {
-          p.vx += sepX * 0.8
-          p.vy += sepY * 0.8
-        }
-
-        // 2. Mouse Attraction / Visibility Logic
-        let currentMaxSpeed = isIdle ? 1 : 6
-
-        if (isVisible.current && !isIdle) {
-          if (p.state === 'active') {
-            const dx = mouse.current.x - p.x
-            const dy = mouse.current.y - p.y
-            const distance = Math.sqrt(dx * dx + dy * dy)
-
-            // Predator/Flee logic
-            // Check if mouse is moving fast towards the bird
-            const mSpeed = Math.sqrt(
-              mouseVelocity.current.x ** 2 + mouseVelocity.current.y ** 2,
-            )
-            // Vector M->P is (-dx, -dy)
-            // Dot product: V . (M->P)
-            const dot =
-              mouseVelocity.current.x * -dx + mouseVelocity.current.y * -dy
-
-            if (mSpeed > 0.8 && dot > 0 && distance < 250) {
-              // Random flee duration (approx 0.5s - 1.5s)
-              // We set this every frame the threat is active, so when threat ends,
-              // each bird will have a random remaining time, causing them to rejoin
-              // the flock at staggered times.
-              p.fleeTimer = Math.random() * 60 + 30
-            }
-
-            if (p.fleeTimer && p.fleeTimer > 0) {
-              p.fleeTimer--
-              currentMaxSpeed = 3.75 // Slightly panicked but not supersonic
-              if (distance > 0) {
-                // Moderate Repulsion - enough to turn them around but allows faster predator to overtake
-                p.vx -= (dx / distance) * 0.5
-                p.vy -= (dy / distance) * 0.5
-
-                // Add randomness/scattering to flee direction
-                p.vx += (Math.random() - 0.5) * 0.5
-                p.vy += (Math.random() - 0.5) * 0.5
-              }
-            } else if (distance > 0) {
-              // "Appear out of nowhere": Stronger pull and speed when far away
-              const isFar = distance > 200
-              const isClose = distance < 120
-
-              const attractionMult = isFar
-                ? 6 * p.speedFactor // Reduced from 8
-                : isClose
-                  ? 0.5
-                  : 1 // Rush in if far, gentle if close
-
-              if (isFar) {
-                currentMaxSpeed = 2.6 * p.speedFactor
-              } else if (isClose) {
-                currentMaxSpeed = 1.1
-              } else {
-                currentMaxSpeed = 2.25
-              }
-
-              // Steering / Attraction Logic
-              // Calculate desired direction
-              const dirX = dx / distance
-              const dirY = dy / distance
-
-              const curSpeed = Math.sqrt(p.vx * p.vx + p.vy * p.vy)
-              const velX = curSpeed > 0 ? p.vx / curSpeed : 0
-              const velY = curSpeed > 0 ? p.vy / curSpeed : 0
-
-              // Dot product: 1 = moving towards, -1 = moving away
-              const alignment = velX * dirX + velY * dirY
-
-              let fx = dirX
-              let fy = dirY
-
-              // If we are moving away significantly (alignment < 0.2), we want to "u-turn" via an arc.
-              // Instead of braking (pulling back), we steer (pull sideways) and maintain forward momentum.
-              if (curSpeed > 0.5 && alignment < 0.2) {
-                // Calculate component of desired direction perpendicular to current velocity
-                // "Rejection": D - (D.V)V
-                const perpX = dirX - alignment * velX
-                const perpY = dirY - alignment * velY
-
-                const perpLen = Math.sqrt(perpX * perpX + perpY * perpY)
-                if (perpLen > 0) {
-                  // Normalize perpendicular steering force
-                  const steerX = perpX / perpLen
-                  const steerY = perpY / perpLen
-
-                  // Apply steering force (sideways)
-                  fx = steerX
-                  fy = steerY
-
-                  // Add forward propulsion to maintain speed through the turn (banking)
-                  // preventing the "stop on a dime" look
-                  fx += velX * 0.5
-                  fy += velY * 0.5
-                }
-              }
-
-              p.vx += fx * mouseAttractionForce * attractionMult
-              p.vy += fy * mouseAttractionForce * attractionMult
-
-              // Add subtle wander so they don't move in perfect straight lines (prevents linear stop-and-reverse)
-              p.vx += (Math.random() - 0.5) * 0.05
-              p.vy += (Math.random() - 0.5) * 0.05
-
-              // Add swirling/orbiting force when closer to keep them moving
-              if (!isFar && distance > 20) {
-                const orbitForce = 0.05 // Reduced from 0.08
-                // Perpendicular vector for orbit (-y, x)
-                p.vx += -(dy / distance) * orbitForce
-                p.vy += (dx / distance) * orbitForce
-              }
-            }
-          } else if (p.state === 'meandering') {
-            // Check if close to mouse to join flock
-            const dx = mouse.current.x - p.x
-            const dy = mouse.current.y - p.y
-            const distToMouse = Math.sqrt(dx * dx + dy * dy)
-            if (distToMouse < 100) {
-              p.state = 'active'
-            }
-
-            // Meandering behavior: Fly straight with momentum
-            // Slight wobble
-            p.vx += (Math.random() - 0.5) * 0.1
-            p.vy += (Math.random() - 0.5) * 0.1
-
-            // Propel forward to counteract friction
-            const s = Math.sqrt(p.vx * p.vx + p.vy * p.vy)
-            if (s > 0 && s < 1.5) {
-              p.vx += (p.vx / s) * 0.05
-              p.vy += (p.vy / s) * 0.05
-            }
-
-            currentMaxSpeed = 2.0
-          } else {
-            // LEAVING state
-            // Move away from mouse or keep momentum
-            const dx = p.x - mouse.current.x
-            const dy = p.y - mouse.current.y
-            const distance = Math.sqrt(dx * dx + dy * dy)
-            if (distance > 0) {
-              // Repel
-              p.vx += (dx / distance) * 0.1 // Reduced from 0.2
-              p.vy += (dy / distance) * 0.1
-            }
-            // Add some random wandering so they don't just fly straight
-            p.vx += (Math.random() - 0.5) * 0.1 // Reduced from 0.2
-            p.vy += (Math.random() - 0.5) * 0.1
-
-            currentMaxSpeed = 1.75
-          }
-
-          // 2% chance for a particle to get bored and fly away for a bit (only if active)
-          if (p.state === 'active' && Math.random() < 0.01) {
-            // Reduced chance
-            p.vx += (Math.random() - 0.5) * 2 // Reduced impulsive force significantly (was 8)
-            p.vy += (Math.random() - 0.5) * 2 // Reduced impulsive force significantly (was 8)
-          }
-          // Fade in
-          if (p.opacity < 0.8) p.opacity += 0.01 // Increased max opacity for contrast, slowed fade slightly
-        } else {
-          // Disperse behavior (hidden/idle)
-          if (!isVisible.current) {
-            // Apply random "panic" vector
-            p.vx += (Math.random() - 0.5) * 0.5 // Reduced from 1.5
-            p.vy += (Math.random() - 0.5) * 0.5 // Reduced from 1.5
-
-            // Repel from mouse
-            const dx = p.x - mouse.current.x
-            const dy = p.y - mouse.current.y
-            const distance = Math.sqrt(dx * dx + dy * dy)
-            if (distance > 0 && distance < 400) {
-              p.vx += (dx / distance) * 0.5
-              p.vy += (dy / distance) * 0.5
-            }
-          } else {
-            // Idle drift
-            p.vx += (Math.random() - 0.5) * 0.2
-            p.vy += (Math.random() - 0.5) * 0.2
-          }
-
-          // Fade out
-          if (p.opacity > 0) p.opacity -= p.fadeSpeed
-        }
-
-        // 3. Friction & Limits
-        const baseFriction = isVisible.current && !isIdle ? 0.96 : 0.96
-        // Less friction for meanderers so they glide far
-        const friction = p.state === 'meandering' ? 0.99 : baseFriction
-        p.vx *= friction
-        p.vy *= friction
-
-        const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy)
-        if (speed > currentMaxSpeed) {
-          // Soft limit: instead of clamping instantly, apply drag to bring it down smoothly
-          // This preserves momentum and prevents "hitting a wall" when max speed drops
-          const decay = 0.9
-          p.vx *= decay
-          p.vy *= decay
-          // If still way too fast, clamp it gently
-          if (speed > currentMaxSpeed * 1.5) {
-            p.vx = (p.vx / speed) * currentMaxSpeed * 1.5
-            p.vy = (p.vy / speed) * currentMaxSpeed * 1.5
-          }
-        }
-
-        p.x += p.vx
-        p.y += p.vy
-
-        // Removal Check
-        const isOffScreen =
-          p.x < -100 ||
-          p.x > canvas.width + 100 ||
-          p.y < -100 ||
-          p.y > canvas.height + 100
-
-        if (isOffScreen) {
-          if (
-            p.state === 'leaving' ||
-            p.state === 'meandering' ||
-            !isVisible.current
-          ) {
-            // Remove particle
-            particles.current.splice(i, 1)
-            continue
-          } else {
-            // If 'active' but went off screen (e.g. drift), we can either wrap or remove.
-            // User wants "come from edges", so removing and letting spawner handle new ones is fine.
-            // But if we remove too aggressively, we might run out.
-            // Let's just remove. The spawner will top up.
-            particles.current.splice(i, 1)
-            continue
-          }
-        }
-
-        // Flapping Logic
-        if (now > p.nextFlapToggleTime) {
-          p.isFlapping = !p.isFlapping
-          // Flap for 0.5-1.5s, Glide for 0.5-1.5s
-          const duration = Math.random() * 1000 + 500
-          p.nextFlapToggleTime = now + duration
-        }
-
-        // Force flap if fleeing or accelerating hard
-        if (p.fleeTimer && p.fleeTimer > 0) {
-          p.isFlapping = true
-          p.nextFlapToggleTime = now + 200 // Keep flapping
-        }
-
-        // Draw
-        if (p.opacity > 0.01) {
-          ctx.save()
-          ctx.translate(p.x, p.y)
-
-          // Rotate bird to face velocity
-          const angle = Math.atan2(p.vy, p.vx)
-          ctx.rotate(angle)
-
-          // Flapping animation
-          // Use global time + offset. Speed depends on how fast bird is moving (speedFactor)
-          const flapSpeed = 0.008 * p.speedFactor // Reduced from 0.015
-          const time = Date.now()
-
-          let wingSpread = 1.2 // Default glide wings extended
-          if (p.isFlapping) {
-            const flapScale = Math.sin(time * flapSpeed + p.flapOffset)
-            // Map sin (-1 to 1) to wing spread scale (0.5 to 1.5)
-            wingSpread = 1 + flapScale * 0.5
-          }
-
-          ctx.beginPath()
-          // Bird shape: Head at (size, 0), Tail at (-size/2, 0), Wing tips at (-size, +/- size*spread)
-          ctx.moveTo(p.size, 0) // Beak/Head
-          ctx.lineTo(-p.size, -p.size * wingSpread) // Left Wing
-          ctx.lineTo(-p.size / 2, 0) // Tail notch
-          ctx.lineTo(-p.size, p.size * wingSpread) // Right Wing
-          ctx.closePath()
-
-          ctx.fillStyle = `rgba(${p.baseColor}, ${p.opacity})`
-          ctx.fill()
-          ctx.restore()
-
-          if (isVisible.current && !isIdle && p.state === 'active') {
-            // Only draw lines if active? Or maybe leaving ones can still connect?
-            // Let's say only active ones connect to keep the "flock" tight.
-            particles.current.forEach((other) => {
-              if (p === other || other.state !== 'active') return
-              const dx = p.x - other.x
-              const dy = p.y - other.y
-              const dist = Math.sqrt(dx * dx + dy * dy)
-
-              if (dist < 60) {
-                ctx.beginPath()
-                ctx.moveTo(p.x, p.y)
-                ctx.lineTo(other.x, other.y)
-                ctx.strokeStyle = `rgba(${p.baseColor}, ${p.opacity * 0.4})`
-                ctx.lineWidth = 0.5
-                ctx.stroke()
-              }
-            })
-          }
-        }
-      }
-
-      // Draw flock count
-      const activeCount = particles.current.filter(
-        (p) => p.state === 'active',
-      ).length
-      if (activeCount > 0) {
-        ctx.save()
-        ctx.font = '12px sans-serif'
-        ctx.fillStyle =
-          resolvedTheme === 'dark'
-            ? 'rgba(255, 255, 255, 0.4)'
-            : 'rgba(0, 0, 0, 0.4)'
-        ctx.textAlign = 'right'
-        ctx.textBaseline = 'bottom'
-        ctx.fillText(
-          `Flock of ${activeCount} birds`,
-          canvas.width - 24,
-          canvas.height - 24,
-        )
-        ctx.restore()
-      }
-
-      animationFrameId = requestAnimationFrame(animate)
+    const handleContextRestored = () => {
+      renderer = createFlockRenderer(gl)
     }
 
     window.addEventListener('resize', resize)
     window.addEventListener('mousemove', handleMouseMove)
     window.addEventListener('mousedown', handleClick)
+    canvas.addEventListener('webglcontextlost', handleContextLost)
+    canvas.addEventListener('webglcontextrestored', handleContextRestored)
 
     resize()
-    initParticles()
-    animate()
+    frameId = requestAnimationFrame(animate)
 
     return () => {
+      cancelAnimationFrame(frameId)
       window.removeEventListener('resize', resize)
       window.removeEventListener('mousemove', handleMouseMove)
       window.removeEventListener('mousedown', handleClick)
-      cancelAnimationFrame(animationFrameId)
+      canvas.removeEventListener('webglcontextlost', handleContextLost)
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored)
+      renderer?.dispose()
     }
-  }, [resolvedTheme])
+  }, [])
 
   return (
-    <canvas
-      ref={canvasRef}
-      className='fixed inset-0 pointer-events-none z-50'
-    />
+    <div aria-hidden className='fixed inset-0 pointer-events-none z-50'>
+      <canvas ref={canvasRef} className='h-full w-full' />
+      <div
+        ref={labelRef}
+        className='absolute bottom-6 right-6 text-xs text-foreground opacity-40'
+      />
+    </div>
   )
 }
