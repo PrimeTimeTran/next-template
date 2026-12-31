@@ -1,6 +1,6 @@
 export function ShadowsSection() {
   return (
-    <section className='bg-surface-variant py-24 text-on-surface-variant'>
+    <section className='bg-surface-variant py-24 px-32 text-on-surface-variant'>
       <div className='container mx-auto px-6 space-y-8'>
         <h2 className='text-2xl font-semibold border-b border-on-secondary pb-2'>
           Shadows & Elevation

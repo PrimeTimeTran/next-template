@@ -31,7 +31,7 @@ export function TypographySection() {
 
   return (
     <RippleSection
-      className='bg-surface-variant py-24 text-on-surface-variant relative overflow-hidden'
+      className='bg-surface-variant py-24 px-32 text-on-surface-variant relative overflow-hidden'
       themes={['transparent', ...PALETTES.map((p) => p.color)]}
       style={activeFont ? { fontFamily: `"${activeFont}", sans-serif` } : {}}
     >

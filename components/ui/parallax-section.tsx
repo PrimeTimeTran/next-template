@@ -93,7 +93,7 @@ export function ParallaxSection({
   return (
     <section
       ref={containerRef}
-      className={cn('relative overflow-hidden py-24', className)}
+      className={cn('relative overflow-hidden', className)}
       {...props}
     >
       <style jsx>{`

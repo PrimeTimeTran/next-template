@@ -1,6 +1,6 @@
 export function AlertsSection() {
   return (
-    <section className='bg-surface-variant py-24 text-on-surface-variant'>
+    <section className='bg-surface-variant py-24 px-32 text-on-surface-variant'>
       <div className='container mx-auto px-6 space-y-8'>
         <h2 className='text-2xl font-semibold border-b border-outline pb-2'>
           Alerts & Feedback

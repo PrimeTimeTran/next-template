@@ -2,7 +2,7 @@ import { Button, ParallaxSection } from '@/components/ui'
 
 export function ButtonsPillsSection() {
   return (
-    <ParallaxSection className='bg-background'>
+    <ParallaxSection className='bg-background px-32'>
       <div className='container mx-auto px-6 space-y-8'>
         <h2 className='text-2xl font-semibold border-b border-outline-variant pb-2'>
           Buttons & Pills

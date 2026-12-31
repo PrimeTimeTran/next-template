@@ -62,7 +62,7 @@ export function CarouselSection() {
   }
 
   return (
-    <section className='bg-background py-24 border-t border-outline-variant/50'>
+    <section className='bg-background py-24 px-32 border-t border-outline-variant/50'>
       <div className='container mx-auto px-6 space-y-8'>
         <div className='flex items-center justify-between'>
           <div className='space-y-1'>

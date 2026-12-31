@@ -47,14 +47,14 @@ export default function DesignKitPage() {
   if (!mounted) return null
 
   return (
-    <div className='min-h-screen w-full relative'>
+    <div id="main" className='min-h-screen w-full relative'>
       <ThemeController
         currentSeed={currentSeed}
         onSeedChange={setCurrentSeed}
       />
       <SectionNavigation />
       <CursorFlock seed={currentSeed} />
-      <section className='bg-surface-variant py-24 text-on-surface-variant relative overflow-hidden'>
+      <section className='bg-surface-variant py-24 px-32 text-on-surface-variant relative overflow-hidden'>
         <ShadowParticles seed={currentSeed} />
         <div className='container mx-auto px-6 relative z-10'>
           <div className='flex items-start justify-between'>
@@ -111,7 +111,7 @@ export default function DesignKitPage() {
       <div id='feedback'>
         <FeedbackSection />
       </div>
-      <div id='alerts'>
+      <div id='alerts' >
         <AlertsSection />
       </div>
       <div id='radius'>
