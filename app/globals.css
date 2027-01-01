@@ -187,3 +187,57 @@ body {
 .animate-gradient {
 	animation: gradient 8s ease infinite;
 }
+
+/* Opt-in for <Select>: the page draws the menu instead of the OS, so options can
+   be styled (fonts, colors). Browsers without support keep the native menu. */
+@supports (appearance: base-select) {
+  select.select-rich,
+  select.select-rich::picker(select) {
+    appearance: base-select;
+  }
+
+  /* <Select> draws its own chevron */
+  select.select-rich::picker-icon {
+    display: none;
+  }
+
+  select.select-rich::picker(select) {
+    margin-top: 4px;
+    padding: 4px;
+    border: 1px solid var(--outline-variant);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--on-surface);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
+  }
+
+  select.select-rich option {
+    padding: 8px;
+    border-radius: 4px;
+    font-size: 1rem;
+  }
+
+  select.select-rich option:is(:hover, :focus-visible):not(:disabled) {
+    background: var(--surface-variant);
+    color: var(--on-surface-variant);
+  }
+
+  /* Three options per row; the menu may grow wider than the select. Small
+     screens keep a single scrolling column. */
+  @media (width >= 48rem) {
+    select.select-rich-3-cols:open::picker(select) {
+      display: grid;
+      grid-template-columns: repeat(3, auto);
+      position-area: block-end span-inline-start;
+    }
+
+    select.select-rich-3-cols option {
+      white-space: nowrap;
+    }
+
+    /* Placeholder */
+    select.select-rich-3-cols option:disabled {
+      grid-column: 1 / -1;
+    }
+  }
+}

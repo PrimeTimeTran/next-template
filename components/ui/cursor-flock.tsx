@@ -4,17 +4,23 @@ import { useEffect, useRef } from 'react'
 import { useTheme } from 'next-themes'
 
 import {
-  createFlockRenderer,
-  type Camera,
+  clamp,
+  dot,
+  normalize,
+  offset,
+  rand,
+  smoothstep,
   type Vec3,
-} from './cursor-flock-renderer'
+} from './cursor-flock-math'
+import { createPlanes } from './cursor-flock-planes'
+import { createFlockRenderer, type Camera } from './cursor-flock-renderer'
 
 // World space is y-up and measured in CSS pixels: at the depth of the cursor,
 // one unit is one pixel. Birds nearer than that look bigger, farther ones smaller.
 
-const INITIAL_BIRDS = 40
-const MAX_BIRDS = 125
-const MIN_BIRDS = 25 // Boredom never shrinks the active flock below this
+const INITIAL_BIRDS = 21
+const MAX_BIRDS = 66
+const MIN_BIRDS = 5 // Boredom never shrinks the active flock below this
 
 const STEP_MS = 1000 / 60
 const FOV = (50 * Math.PI) / 180
@@ -49,32 +55,6 @@ interface Bird {
   flapAmount: number
 }
 
-const rand = (min: number, max: number) => min + Math.random() * (max - min)
-const clamp = (v: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, v))
-const smoothstep = (a: number, b: number, v: number) => {
-  const t = clamp((v - a) / (b - a), 0, 1)
-  return t * t * (3 - 2 * t)
-}
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-const normalize = (v: Vec3): Vec3 => {
-  const len = Math.hypot(v[0], v[1], v[2]) || 1
-  return [v[0] / len, v[1] / len, v[2] / len]
-}
-/** origin + a * x + b * y + c * z */
-const offset = (
-  origin: Vec3,
-  a: Vec3,
-  x: number,
-  b: Vec3,
-  y: number,
-  c: Vec3,
-  z: number,
-): Vec3 => [
-  origin[0] + a[0] * x + b[0] * y + c[0] * z,
-  origin[1] + a[1] * x + b[1] * y + c[1] * z,
-  origin[2] + a[2] * x + b[2] * y + c[2] * z,
-]
 const randomDirection = (): Vec3 =>
   normalize([rand(-1, 1), rand(-0.4, 0.4), rand(-1, 1)])
 
@@ -132,7 +112,19 @@ function createCamera(
   }
 }
 
-export function CursorFlock({ seed }: { seed?: string | null }) {
+interface CursorFlockProps {
+  seed?: string | null
+  /** Whether birds fly; planes are controlled separately. */
+  birds?: boolean
+  /** How many planes may share the sky; 0 for none. */
+  planes?: number
+}
+
+export function CursorFlock({
+  seed,
+  birds: birdsEnabled = true,
+  planes = 2,
+}: CursorFlockProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const labelRef = useRef<HTMLDivElement>(null)
   const themeColors = useRef<Vec3[]>([[0.5, 0.5, 0.5]])
@@ -155,6 +147,7 @@ export function CursorFlock({ seed }: { seed?: string | null }) {
     let renderer: ReturnType<typeof createFlockRenderer> | null =
       createFlockRenderer(gl)
     let birds: Bird[] = []
+    const airTraffic = createPlanes(planes)
     let frameId = 0
     let lastFrame = performance.now()
     let accumulator = 0
@@ -236,7 +229,10 @@ export function CursorFlock({ seed }: { seed?: string | null }) {
     }
 
     const startFlock = () => {
-      birds = Array.from({ length: INITIAL_BIRDS }, () => createBird('active'))
+      birds = birdsEnabled
+        ? Array.from({ length: INITIAL_BIRDS }, () => createBird('active'))
+        : []
+      airTraffic.start(performance.now())
     }
 
     const spawnBirds = () => {
@@ -292,6 +288,18 @@ export function CursorFlock({ seed }: { seed?: string | null }) {
           if (b.fleeTimer <= 0) b.heading = randomDirection()
           // Random, so birds rejoin the flock at staggered times
           b.fleeTimer = rand(30, 90)
+        }
+
+        // So does a plane coming through
+        for (const plane of airTraffic.active) {
+          const away: Vec3 = [
+            b.pos[0] - plane.pos[0],
+            b.pos[1] - plane.pos[1],
+            b.pos[2] - plane.pos[2],
+          ]
+          if (Math.hypot(...away) > plane.size * 2.5) continue
+          b.heading = normalize(away)
+          b.fleeTimer = rand(20, 50)
         }
 
         if (b.fleeTimer > 0) {
@@ -449,7 +457,7 @@ export function CursorFlock({ seed }: { seed?: string | null }) {
           departing.nextToggleTime =
             now + (departing.active ? rand(1000, 3000) : rand(0, 7000))
         }
-        if (spawning.active) spawnBirds()
+        if (birdsEnabled && spawning.active) spawnBirds()
         let activeCount = birds.filter((b) => b.state === 'active').length
         if (departing.active) {
           // A moving cursor holds the flock together; a still one bores it
@@ -471,6 +479,8 @@ export function CursorFlock({ seed }: { seed?: string | null }) {
         }
       }
 
+      // Nothing flies until the cursor first moves (see startFlock)
+      airTraffic.step(now, cam, target, !isVisible)
       for (const b of birds) stepBird(b, now)
       birds = birds.filter((b) => !isGone(b))
     }
@@ -500,7 +510,9 @@ export function CursorFlock({ seed }: { seed?: string | null }) {
         .sort((a, b) => b.depth - a.depth)
 
       const birdData: number[] = []
+      const planeData: number[] = []
       const lineData: number[] = []
+      airTraffic.draw(cam, colors, behind, planeData, lineData)
       visible.forEach(({ bird, pos, alpha, color }, i) => {
         const inner = 0.14 + Math.sin(bird.flapPhase) * 0.75 * bird.flapAmount
         // The wingtip trails behind the shoulder
@@ -524,7 +536,7 @@ export function CursorFlock({ seed }: { seed?: string | null }) {
           lineData.push(...other.pos, ...other.color, other.alpha * strength)
         }
       })
-      renderer.render(cam, birdData, lineData)
+      renderer.render(cam, birdData, planeData, lineData)
 
       if (labelRef.current) {
         const count = birds.filter((b) => b.state === 'active').length
@@ -564,7 +576,10 @@ export function CursorFlock({ seed }: { seed?: string | null }) {
       lastMouseTime = now
     }
 
-    const handleClick = () => {
+    const handleClick = (e: MouseEvent) => {
+      // Taps arrive without any preceding movement
+      mouse.x = e.clientX
+      mouse.y = e.clientY
       isVisible = !isVisible
       if (isVisible) startFlock()
       else for (const b of birds) b.heading = randomDirection()
@@ -596,7 +611,7 @@ export function CursorFlock({ seed }: { seed?: string | null }) {
       canvas.removeEventListener('webglcontextrestored', handleContextRestored)
       renderer?.dispose()
     }
-  }, [])
+  }, [birdsEnabled, planes])
 
   return (
     <div aria-hidden className='fixed inset-0 pointer-events-none z-50'>

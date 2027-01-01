@@ -13,28 +13,41 @@ const POPULAR_FONTS = [
   'Libre Franklin',
 ]
 
+const WEIGHTS = [
+  { name: 'Light', value: 300 },
+  { name: 'Regular', value: 400 },
+  { name: 'Bold', value: 700 },
+]
+
+const FONT_OPTIONS = POPULAR_FONTS.flatMap((font) =>
+  WEIGHTS.map((weight) => ({
+    label: `${font} ${weight.name}`,
+    weightName: weight.name,
+    style: { fontFamily: `"${font}", sans-serif`, fontWeight: weight.value },
+  })),
+)
+
+// Declares every font up front so the options can preview them. The browser
+// only downloads a font's files once some visible text uses it.
+const FONTS_URL = `https://fonts.googleapis.com/css2?${POPULAR_FONTS.map(
+  (font) =>
+    `family=${font.replaceAll(' ', '+')}:ital,wght@0,100..900;1,100..900`,
+).join('&')}&display=swap`
+
 export function TypographySection() {
-  const [activeFont, setActiveFont] = useState('')
-
-  const loadFont = async (font: string) => {
-    if (!font) return
-
-    const formattedFont = font.split(' ').join('+')
-    const url = `https://fonts.googleapis.com/css2?family=${formattedFont}:ital,wght@0,100..900;1,100..900&display=swap`
-
-    const link = document.createElement('link')
-    link.href = url
-    link.rel = 'stylesheet'
-    document.head.appendChild(link)
-    setActiveFont(font)
-  }
+  const [activeLabel, setActiveLabel] = useState('')
+  const activeFont = FONT_OPTIONS.find((o) => o.label === activeLabel)
 
   return (
     <RippleSection
       className='bg-surface-variant py-24 px-32 text-on-surface-variant relative overflow-hidden'
       themes={['transparent', ...PALETTES.map((p) => p.color)]}
-      style={activeFont ? { fontFamily: `"${activeFont}", sans-serif` } : {}}
+      style={activeFont?.style}
     >
+      <link
+        rel='stylesheet'
+        href={FONTS_URL}
+      />
       <div className='container mx-auto px-6 space-y-8'>
         <div className='flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-on-secondary pb-2'>
           <h2 className='text-2xl font-semibold'>Typography</h2>
@@ -47,15 +60,15 @@ export function TypographySection() {
                 delayBetween={3000}
               />
             </div>
-            <div className='w-48'>
+            <div className='w-60'>
               <Select
-                value={activeFont}
+                value={activeLabel}
                 onChange={(e) => {
                   e.preventDefault()
                   e.stopPropagation()
-                  loadFont(e.target.value)
+                  setActiveLabel(e.target.value)
                 }}
-                className='h-10 bg-surface border-outline-variant'
+                className='select-rich select-rich-3-cols h-10 bg-surface border-outline-variant'
               >
                 <option
                   value=''
@@ -63,12 +76,13 @@ export function TypographySection() {
                 >
                   Popular Fonts
                 </option>
-                {POPULAR_FONTS.map((font) => (
+                {FONT_OPTIONS.map(({ label, style }) => (
                   <option
-                    key={font}
-                    value={font}
+                    key={label}
+                    value={label}
+                    style={style}
                   >
-                    {font}
+                    {label}
                   </option>
                 ))}
               </Select>
@@ -114,7 +128,7 @@ export function TypographySection() {
                   laboris nisi ut aliquip ex ea commodo consequat.
                 </p>
                 <p className='text-sm text-on-surface-variant/70 mt-1'>
-                  Body Base Regular
+                  Body Base {activeFont?.weightName ?? 'Regular'}
                 </p>
               </div>
               <div>

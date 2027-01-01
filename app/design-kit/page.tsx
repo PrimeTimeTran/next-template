@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react'
 
 import { Typewriter, ShadowParticles, CursorFlock } from '@/components/ui'
 
+import { featureFlags } from '@/lib/feature-flags'
 import { generateTheme, applyTheme, PALETTES } from '@/utils/color'
 import { ThemeController } from './theme-controller'
 import { SectionNavigation } from './section-navigation'
@@ -53,7 +54,13 @@ export default function DesignKitPage() {
         onSeedChange={setCurrentSeed}
       />
       <SectionNavigation />
-      <CursorFlock seed={currentSeed} />
+      {(featureFlags.birds || featureFlags.planes) && (
+        <CursorFlock
+          seed={currentSeed}
+          birds={featureFlags.birds}
+          planes={featureFlags.planes ? 2 : 0}
+        />
+      )}
       <section className='bg-surface-variant py-24 px-32 text-on-surface-variant relative overflow-hidden'>
         <ShadowParticles seed={currentSeed} />
         <div className='container mx-auto px-6 relative z-10'>
